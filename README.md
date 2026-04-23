@@ -1,5 +1,4 @@
 # BT-LED-APK
-
 Production-oriented Expo React Native Android app for syncing BLE LED strip controllers to internal device audio in realtime.
 
 ## Features
