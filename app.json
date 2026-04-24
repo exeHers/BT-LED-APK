@@ -28,7 +28,8 @@
         "BLUETOOTH_CONNECT",
         "FOREGROUND_SERVICE",
         "POST_NOTIFICATIONS",
-        "RECORD_AUDIO"
+        "RECORD_AUDIO",
+        "QUERY_ALL_PACKAGES"
       ],
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false

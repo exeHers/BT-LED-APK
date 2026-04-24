@@ -1,7 +1,17 @@
 import Animated, { useSharedValue, withSpring, useAnimatedStyle } from "react-native-reanimated";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput } from "react-native";
+import {
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { RootStackParamList } from "../../App";
 import { DirtySlider } from "../components/DirtySlider";
 import { Panel } from "../components/Panel";
@@ -10,7 +20,7 @@ import { useSettingsStore, bands, colorModes } from "../state/settingsStore";
 import { palette, spacing } from "../theme/tokens";
 import Slider from "@react-native-community/slider";
 import { syncOrchestrator } from "../services/syncOrchestrator";
-import { audioNative } from "../services/audioNative";
+import { audioNative, type InstalledAppInfo } from "../services/audioNative";
 import { SyncHealthStrip, type SyncHealthData } from "../components/SyncHealthStrip";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Dashboard">;
@@ -20,9 +30,15 @@ export function DashboardScreen({ navigation }: Props) {
   const toggles = useSettingsStore((state) => state.toggles);
   const flashbangActive = useSettingsStore((state) => state.flashbangActive);
   const setControl = useSettingsStore((state) => state.setControl);
+  const setTargetMusicApp = useSettingsStore((state) => state.setTargetMusicApp);
   const setToggle = useSettingsStore((state) => state.setToggle);
   const triggerFlashbang = useSettingsStore((state) => state.triggerFlashbang);
   const releaseFlashbang = useSettingsStore((state) => state.releaseFlashbang);
+  const [appPickerOpen, setAppPickerOpen] = useState(false);
+  const [appList, setAppList] = useState<InstalledAppInfo[]>([]);
+  const [appListLoading, setAppListLoading] = useState(false);
+  const [appListError, setAppListError] = useState("");
+
   const [syncHealth, setSyncHealth] = useState<SyncHealthData>({
     bleStatus: "disconnected",
     audioCapturing: false,
@@ -46,6 +62,30 @@ export function DashboardScreen({ navigation }: Props) {
     syncOrchestrator.flashbang(450).catch(() => null);
     setTimeout(releaseFlashbang, 450);
   };
+
+  const openAppPicker = useCallback(async () => {
+    setAppPickerOpen(true);
+    setAppListError("");
+    setAppListLoading(true);
+    setAppList([]);
+    try {
+      const apps = await audioNative.getInstalledAudioApps();
+      setAppList(apps);
+    } catch (e) {
+      setAppListError(e instanceof Error ? e.message : "Could not load apps");
+    } finally {
+      setAppListLoading(false);
+    }
+  }, []);
+
+  const onSelectTargetApp = useCallback(
+    (app: InstalledAppInfo) => {
+      if (app.uid < 0) return;
+      setTargetMusicApp(app.uid, app.label);
+      setAppPickerOpen(false);
+    },
+    [setTargetMusicApp]
+  );
 
   useEffect(() => {
     const poll = async () => {
@@ -157,15 +197,66 @@ export function DashboardScreen({ navigation }: Props) {
           autoCapitalize="none"
           style={styles.input}
         />
-        <TextInput
-          value={controls.targetUid > 0 ? String(controls.targetUid) : ""}
-          onChangeText={(value) => setControl("targetUid", Number.parseInt(value || "-1", 10) || -1)}
-          placeholder="Target App UID (optional)"
-          placeholderTextColor={palette.muted}
-          keyboardType="numeric"
-          style={styles.input}
-        />
+        <Pressable
+          style={({ pressed }) => [styles.targetAppButton, pressed && styles.targetAppButtonPressed]}
+          onPress={openAppPicker}
+        >
+          <Text style={styles.targetAppButtonTitle}>Select Target Music App</Text>
+          <Text style={styles.targetAppButtonHint} numberOfLines={1}>
+            {controls.targetUid > 0 && controls.targetAppLabel
+              ? controls.targetAppLabel
+              : "Tap to choose an app — UID is set automatically"}
+          </Text>
+        </Pressable>
       </Panel>
+
+      <Modal
+        visible={appPickerOpen}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setAppPickerOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setAppPickerOpen(false)}>
+          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Installed apps</Text>
+              <Pressable hitSlop={12} onPress={() => setAppPickerOpen(false)} style={styles.modalClose}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.modalSubtitle}>Choose the app whose audio you want to sync</Text>
+            {appListLoading ? (
+              <View style={styles.modalLoading}>
+                <ActivityIndicator size="large" color={palette.neonPurple} />
+                <Text style={styles.modalLoadingText}>Scanning packages…</Text>
+              </View>
+            ) : appListError ? (
+              <Text style={styles.modalError}>{appListError}</Text>
+            ) : (
+              <FlatList
+                data={appList}
+                keyExtractor={(item) => `${item.packageName}-${item.uid}`}
+                style={styles.modalList}
+                contentContainerStyle={styles.modalListContent}
+                keyboardShouldPersistTaps="handled"
+                renderItem={({ item }) => (
+                  <Pressable
+                    style={({ pressed }) => [styles.appRow, pressed && styles.appRowPressed]}
+                    onPress={() => onSelectTargetApp(item)}
+                  >
+                    <Text style={styles.appRowName} numberOfLines={2}>
+                      {item.label}
+                    </Text>
+                    <Text style={styles.appRowMeta} numberOfLines={1}>
+                      {item.packageName}
+                    </Text>
+                  </Pressable>
+                )}
+              />
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <Animated.View style={flashStyle}>
         <Pressable
@@ -221,5 +312,126 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.sm,
     marginTop: spacing.sm,
+  },
+  targetAppButton: {
+    marginTop: spacing.md,
+    borderRadius: 14,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    backgroundColor: "#0E1018",
+    borderWidth: 1.5,
+    borderColor: palette.neonPurpleSoft,
+    shadowColor: palette.neonPurple,
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 6,
+  },
+  targetAppButtonPressed: {
+    opacity: 0.92,
+    borderColor: palette.neonPurple,
+  },
+  targetAppButtonTitle: {
+    color: palette.ice,
+    fontWeight: "800",
+    fontSize: 15,
+    letterSpacing: 0.4,
+  },
+  targetAppButtonHint: {
+    marginTop: spacing.xs,
+    color: palette.muted,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.72)",
+    justifyContent: "center",
+    padding: spacing.md,
+  },
+  modalCard: {
+    maxHeight: "78%",
+    borderRadius: 18,
+    backgroundColor: "#0B0C12",
+    borderWidth: 1,
+    borderColor: palette.gunmetalEdge,
+    overflow: "hidden",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.xs,
+  },
+  modalTitle: {
+    color: palette.ice,
+    fontSize: 18,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  modalClose: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: palette.gunmetal,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: palette.gunmetalEdge,
+  },
+  modalCloseText: {
+    color: palette.muted,
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  modalSubtitle: {
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.sm,
+    color: palette.muted,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  modalLoading: {
+    paddingVertical: spacing.xl * 2,
+    alignItems: "center",
+  },
+  modalLoadingText: {
+    marginTop: spacing.md,
+    color: palette.muted,
+    fontWeight: "600",
+  },
+  modalError: {
+    color: palette.warning,
+    padding: spacing.lg,
+    fontWeight: "600",
+  },
+  modalList: {
+    flexGrow: 1,
+    minHeight: 120,
+  },
+  modalListContent: {
+    paddingBottom: spacing.lg,
+  },
+  appRow: {
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: palette.gunmetalEdge,
+  },
+  appRowPressed: {
+    backgroundColor: "#141824",
+  },
+  appRowName: {
+    color: palette.ice,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  appRowMeta: {
+    marginTop: 4,
+    color: palette.muted,
+    fontSize: 11,
+    fontWeight: "600",
   },
 });

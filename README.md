@@ -30,7 +30,7 @@ Production-oriented Expo React Native Android app for syncing BLE LED strip cont
 - `src/state` - persisted settings store and storage adapter
 - `src/services` - native bridge and sync orchestration
 - `src/theme` - palette and spacing tokens
-- `android/app/src/main/java/com/donov/btledapk/audio` - native audio, FFT, and service runtime
+- `android/app/src/main/java/com/donov/btledapk/AudioSyncModule.kt` - React Native bridge (including installed-app scan for capture targeting)
 
 ## Requirements
 

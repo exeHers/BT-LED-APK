@@ -16,6 +16,8 @@ interface SettingsState {
   flashbangActive: boolean;
   setToggle: <K extends keyof ToggleSettings>(key: K, value: ToggleSettings[K]) => void;
   setControl: <K extends keyof ControlSettings>(key: K, value: ControlSettings[K]) => void;
+  /** Sets capture target UID and display label in one persist write. */
+  setTargetMusicApp: (uid: number, label: string) => void;
   triggerFlashbang: () => void;
   releaseFlashbang: () => void;
   createPreset: (name: string) => void;
@@ -41,6 +43,7 @@ const baseControls: ControlSettings = {
   bleUpdateRateMs: 35,
   masterBrightness: 1,
   targetUid: -1,
+  targetAppLabel: "",
   bleDeviceAddress: "",
   bleServiceUuid: "",
   bleCharacteristicUuid: "",
@@ -67,6 +70,14 @@ export const useSettingsStore = create<SettingsState>()(
             [key]: value,
           },
         })),
+      setTargetMusicApp: (uid, label) =>
+        set((state) => ({
+          controls: {
+            ...state.controls,
+            targetUid: uid,
+            targetAppLabel: label,
+          },
+        })),
       triggerFlashbang: () => set({ flashbangActive: true, toggles: { ...get().toggles, flashbangArmed: true } }),
       releaseFlashbang: () => set({ flashbangActive: false, toggles: { ...get().toggles, flashbangArmed: false } }),
       createPreset: (name) => {
@@ -83,7 +94,13 @@ export const useSettingsStore = create<SettingsState>()(
       loadPreset: (presetId) => {
         const preset = get().presets.find((item) => item.id === presetId);
         if (!preset) return;
-        set({ toggles: preset.toggles, controls: preset.controls });
+        set({
+          toggles: preset.toggles,
+          controls: {
+            ...preset.controls,
+            targetAppLabel: preset.controls.targetAppLabel ?? "",
+          },
+        });
       },
       deletePreset: (presetId) => set((state) => ({ presets: state.presets.filter((item) => item.id !== presetId) })),
     }),
@@ -91,6 +108,20 @@ export const useSettingsStore = create<SettingsState>()(
       name: "settings-store",
       version: 1,
       storage: createJSONStorage(() => mmkvStorage),
+      merge: (persistedState, currentState) => {
+        const p = persistedState as Partial<Pick<SettingsState, "toggles" | "controls" | "presets">> | null;
+        if (!p) return currentState;
+        return {
+          ...currentState,
+          toggles: { ...currentState.toggles, ...p.toggles },
+          controls: {
+            ...currentState.controls,
+            ...p.controls,
+            targetAppLabel: p.controls?.targetAppLabel ?? "",
+          },
+          presets: p.presets ?? currentState.presets,
+        };
+      },
       partialize: (state) => ({
         toggles: state.toggles,
         controls: state.controls,

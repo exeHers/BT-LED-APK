@@ -31,7 +31,14 @@ type NativeSyncConfig = {
   bleCharacteristicUuid?: string;
 };
 
+export type InstalledAppInfo = {
+  label: string;
+  packageName: string;
+  uid: number;
+};
+
 interface AudioSyncNativeModule {
+  getInstalledAudioApps(): Promise<InstalledAppInfo[]>;
   requestCapturePermission(): Promise<void>;
   startCapture(config: CaptureConfig): Promise<void>;
   stopCapture(): Promise<void>;
@@ -62,6 +69,16 @@ const { AudioSyncModule } = NativeModules as { AudioSyncModule: AudioSyncNativeM
 const emitter = AudioSyncModule ? new NativeEventEmitter(AudioSyncModule as never) : null;
 
 export const audioNative = {
+  async getInstalledAudioApps(): Promise<InstalledAppInfo[]> {
+    if (!AudioSyncModule?.getInstalledAudioApps) return [];
+    const raw = await AudioSyncModule.getInstalledAudioApps();
+    if (!Array.isArray(raw)) return [];
+    return raw.map((row: { label?: string; packageName?: string; uid?: number }) => ({
+      label: String(row.label ?? ""),
+      packageName: String(row.packageName ?? ""),
+      uid: Number(row.uid ?? -1),
+    }));
+  },
   async requestPermission() {
     if (!AudioSyncModule) throw new Error("AudioSyncModule native binding missing.");
     return AudioSyncModule.requestCapturePermission();

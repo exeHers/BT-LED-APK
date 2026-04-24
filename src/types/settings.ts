@@ -19,6 +19,8 @@ export interface ControlSettings {
   bleUpdateRateMs: number;
   masterBrightness: number;
   targetUid: number;
+  /** Human-readable name for the capture target app (from app picker). */
+  targetAppLabel: string;
   bleDeviceAddress: string;
   bleServiceUuid: string;
   bleCharacteristicUuid: string;
