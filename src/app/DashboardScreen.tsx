@@ -3,6 +3,8 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  PermissionsAndroid,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,7 +13,7 @@ import {
   View,
 } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RootStackParamList } from "../../App";
 import { DirtySlider } from "../components/DirtySlider";
 import { Panel } from "../components/Panel";
@@ -21,6 +23,12 @@ import { palette, spacing } from "../theme/tokens";
 import Slider from "@react-native-community/slider";
 import { syncOrchestrator } from "../services/syncOrchestrator";
 import { audioNative, type InstalledAppInfo } from "../services/audioNative";
+import {
+  resolveBleGattForDevice,
+  scanBleDevices,
+  stopBleScan,
+  type ScannedBleDevice,
+} from "../services/bleAutoScanner";
 import { SyncHealthStrip, type SyncHealthData } from "../components/SyncHealthStrip";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Dashboard">;
@@ -31,6 +39,7 @@ export function DashboardScreen({ navigation }: Props) {
   const flashbangActive = useSettingsStore((state) => state.flashbangActive);
   const setControl = useSettingsStore((state) => state.setControl);
   const setTargetMusicApp = useSettingsStore((state) => state.setTargetMusicApp);
+  const setBleDeviceFromScan = useSettingsStore((state) => state.setBleDeviceFromScan);
   const setToggle = useSettingsStore((state) => state.setToggle);
   const triggerFlashbang = useSettingsStore((state) => state.triggerFlashbang);
   const releaseFlashbang = useSettingsStore((state) => state.releaseFlashbang);
@@ -38,6 +47,13 @@ export function DashboardScreen({ navigation }: Props) {
   const [appList, setAppList] = useState<InstalledAppInfo[]>([]);
   const [appListLoading, setAppListLoading] = useState(false);
   const [appListError, setAppListError] = useState("");
+
+  const [bleScanOpen, setBleScanOpen] = useState(false);
+  const [bleDevices, setBleDevices] = useState<ScannedBleDevice[]>([]);
+  const [bleScanLoading, setBleScanLoading] = useState(false);
+  const [bleScanError, setBleScanError] = useState("");
+  const [bleResolvingId, setBleResolvingId] = useState<string | null>(null);
+  const bleScanAbortRef = useRef<AbortController | null>(null);
 
   const [syncHealth, setSyncHealth] = useState<SyncHealthData>({
     bleStatus: "disconnected",
@@ -87,6 +103,79 @@ export function DashboardScreen({ navigation }: Props) {
     [setTargetMusicApp]
   );
 
+  const requestAndroidBlePermissions = useCallback(async () => {
+    if (Platform.OS !== "android") return true;
+    if (typeof Platform.Version === "number" && Platform.Version < 31) return true;
+    const scan = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN);
+    const conn = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT);
+    return scan === PermissionsAndroid.RESULTS.GRANTED && conn === PermissionsAndroid.RESULTS.GRANTED;
+  }, []);
+
+  const closeBleScanModal = useCallback(() => {
+    bleScanAbortRef.current?.abort();
+    bleScanAbortRef.current = null;
+    stopBleScan().catch(() => null);
+    setBleScanOpen(false);
+    setBleScanLoading(false);
+    setBleResolvingId(null);
+  }, []);
+
+  const openBleScanModal = useCallback(async () => {
+    const ok = await requestAndroidBlePermissions();
+    if (!ok) {
+      setBleScanError("Bluetooth scan/connect permission denied");
+      setBleScanOpen(true);
+      setBleDevices([]);
+      return;
+    }
+    await stopBleScan().catch(() => null);
+    bleScanAbortRef.current?.abort();
+    setBleScanOpen(true);
+    setBleDevices([]);
+    setBleScanError("");
+    setBleScanLoading(true);
+    const ac = new AbortController();
+    bleScanAbortRef.current = ac;
+    try {
+      await scanBleDevices(
+        (d) => {
+          setBleDevices((prev) => {
+            const next = [...prev.filter((x) => x.id !== d.id), d];
+            next.sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999));
+            return next;
+          });
+        },
+        (msg) => setBleScanError(msg),
+        ac.signal
+      );
+    } catch (e) {
+      setBleScanError(e instanceof Error ? e.message : "Scan failed");
+    } finally {
+      if (!ac.signal.aborted) {
+        setBleScanLoading(false);
+      }
+    }
+  }, [requestAndroidBlePermissions]);
+
+  const onSelectBleDevice = useCallback(
+    async (device: ScannedBleDevice) => {
+      setBleResolvingId(device.id);
+      setBleScanError("");
+      try {
+        await stopBleScan();
+        bleScanAbortRef.current?.abort();
+        const resolved = await resolveBleGattForDevice(device.id);
+        setBleDeviceFromScan(resolved.deviceId, resolved.serviceUuid, resolved.characteristicUuid);
+        closeBleScanModal();
+      } catch (e) {
+        setBleScanError(e instanceof Error ? e.message : "Could not read GATT");
+      } finally {
+        setBleResolvingId(null);
+      }
+    },
+    [closeBleScanModal, setBleDeviceFromScan]
+  );
+
   useEffect(() => {
     const poll = async () => {
       const status = await audioNative.getNativeSyncStatus();
@@ -107,6 +196,13 @@ export function DashboardScreen({ navigation }: Props) {
       poll().catch(() => null);
     }, 800);
     return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      bleScanAbortRef.current?.abort();
+      stopBleScan().catch(() => null);
+    };
   }, []);
 
   return (
@@ -171,6 +267,14 @@ export function DashboardScreen({ navigation }: Props) {
           onValueChange={(value) => setControl("masterBrightness", value)}
         />
       </Panel>
+
+      <Pressable
+        style={({ pressed }) => [styles.bleScanButton, pressed && styles.bleScanButtonPressed]}
+        onPress={openBleScanModal}
+      >
+        <Text style={styles.bleScanButtonTitle}>Scan &amp; Auto-Connect</Text>
+        <Text style={styles.bleScanButtonHint}>Find your LED controller and fill MAC + GATT UUIDs</Text>
+      </Pressable>
 
       <Panel title="BLE + TARGET CONFIG">
         <TextInput
@@ -254,6 +358,57 @@ export function DashboardScreen({ navigation }: Props) {
                 )}
               />
             )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={bleScanOpen} animationType="fade" transparent onRequestClose={closeBleScanModal}>
+        <Pressable style={styles.modalBackdrop} onPress={closeBleScanModal}>
+          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Nearby BLE devices</Text>
+              <Pressable hitSlop={12} onPress={closeBleScanModal} style={styles.modalClose}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.modalSubtitle}>Tap your LED controller — we connect, discover services, and pick the first writable characteristic</Text>
+            {bleScanLoading && bleDevices.length === 0 ? (
+              <View style={styles.modalLoading}>
+                <ActivityIndicator size="large" color={palette.neonPurple} />
+                <Text style={styles.modalLoadingText}>Scanning…</Text>
+              </View>
+            ) : null}
+            {bleScanError ? <Text style={styles.modalError}>{bleScanError}</Text> : null}
+            <FlatList
+              data={bleDevices}
+              keyExtractor={(item) => item.id}
+              style={styles.modalList}
+              contentContainerStyle={styles.modalListContent}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                !bleScanLoading ? (
+                  <Text style={styles.bleEmpty}>No devices yet — ensure the controller is powered and advertising</Text>
+                ) : null
+              }
+              renderItem={({ item }) => (
+                <Pressable
+                  style={({ pressed }) => [styles.appRow, pressed && styles.appRowPressed]}
+                  disabled={bleResolvingId !== null}
+                  onPress={() => onSelectBleDevice(item)}
+                >
+                  <Text style={styles.appRowName} numberOfLines={2}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.appRowMeta} numberOfLines={1}>
+                    {item.id}
+                    {item.rssi != null ? ` · RSSI ${item.rssi}` : ""}
+                  </Text>
+                  {bleResolvingId === item.id ? (
+                    <ActivityIndicator style={styles.bleRowSpinner} color={palette.neonPurple} />
+                  ) : null}
+                </Pressable>
+              )}
+            />
           </Pressable>
         </Pressable>
       </Modal>
@@ -433,5 +588,39 @@ const styles = StyleSheet.create({
     color: palette.muted,
     fontSize: 11,
     fontWeight: "600",
+  },
+  bleScanButton: {
+    marginBottom: spacing.md,
+    borderRadius: 14,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    backgroundColor: "#0A1210",
+    borderWidth: 1.5,
+    borderColor: palette.success,
+  },
+  bleScanButtonPressed: {
+    opacity: 0.9,
+    borderColor: palette.ice,
+  },
+  bleScanButtonTitle: {
+    color: palette.ice,
+    fontWeight: "800",
+    fontSize: 15,
+    letterSpacing: 0.4,
+  },
+  bleScanButtonHint: {
+    marginTop: spacing.xs,
+    color: palette.muted,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  bleEmpty: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    color: palette.muted,
+    fontWeight: "600",
+  },
+  bleRowSpinner: {
+    marginTop: spacing.sm,
   },
 });

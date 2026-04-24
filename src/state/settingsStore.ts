@@ -18,6 +18,8 @@ interface SettingsState {
   setControl: <K extends keyof ControlSettings>(key: K, value: ControlSettings[K]) => void;
   /** Sets capture target UID and display label in one persist write. */
   setTargetMusicApp: (uid: number, label: string) => void;
+  /** Sets BLE MAC + GATT UUIDs from auto-scan in one persist write. */
+  setBleDeviceFromScan: (deviceId: string, serviceUuid: string, characteristicUuid: string) => void;
   triggerFlashbang: () => void;
   releaseFlashbang: () => void;
   createPreset: (name: string) => void;
@@ -76,6 +78,15 @@ export const useSettingsStore = create<SettingsState>()(
             ...state.controls,
             targetUid: uid,
             targetAppLabel: label,
+          },
+        })),
+      setBleDeviceFromScan: (deviceId, serviceUuid, characteristicUuid) =>
+        set((state) => ({
+          controls: {
+            ...state.controls,
+            bleDeviceAddress: deviceId.trim(),
+            bleServiceUuid: serviceUuid.trim(),
+            bleCharacteristicUuid: characteristicUuid.trim(),
           },
         })),
       triggerFlashbang: () => set({ flashbangActive: true, toggles: { ...get().toggles, flashbangArmed: true } }),

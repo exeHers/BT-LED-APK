@@ -29,7 +29,8 @@
         "FOREGROUND_SERVICE",
         "POST_NOTIFICATIONS",
         "RECORD_AUDIO",
-        "QUERY_ALL_PACKAGES"
+        "QUERY_ALL_PACKAGES",
+        "FOREGROUND_SERVICE_MICROPHONE"
       ],
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false

@@ -1,8 +1,10 @@
 package com.donov.btledapk
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 
+import com.donov.btledapk.audio.MediaProjectionGate
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -45,6 +47,12 @@ class MainActivity : ReactActivity() {
     * where moving root activities to background instead of finishing activities.
     * @see <a href="https://developer.android.com/reference/android/app/Activity#onBackPressed()">onBackPressed</a>
     */
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    if (!MediaProjectionGate.handleActivityResult(this, requestCode, resultCode, data)) {
+      super.onActivityResult(requestCode, resultCode, data)
+    }
+  }
+
   override fun invokeDefaultOnBackPressed() {
       if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
           if (!moveTaskToBack(false)) {
